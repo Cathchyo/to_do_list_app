@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
                     factory = object : ViewModelProvider.Factory {
                         @Suppress("UNCHECKED_CAST")
                         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                            TaskViewModel(repository) as T
+                            TaskViewModel(repository, applicationContext) as T
                     }
                 )
                 TaskListScreen(vm)
