@@ -1,0 +1,59 @@
+package com.example.todowidget.data
+
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TaskRepositoryTest {
+
+    private fun repo() = TaskRepository(FakeTaskDao())
+
+    @Test
+    fun addTask_appearsInList() = runTest {
+        val repo = repo()
+        repo.addTask("买牛奶")
+        val tasks = repo.observeTasks().first()
+        assertEquals(1, tasks.size)
+        assertEquals("买牛奶", tasks[0].title)
+        assertFalse(tasks[0].isDone)
+    }
+
+    @Test
+    fun addTask_blankTitle_isIgnored() = runTest {
+        val repo = repo()
+        repo.addTask("   ")
+        assertEquals(0, repo.observeTasks().first().size)
+    }
+
+    @Test
+    fun toggleDone_flipsIsDone() = runTest {
+        val repo = repo()
+        val id = repo.addTask("写代码")
+        repo.toggleDone(id)
+        assertTrue(repo.observeTasks().first().first { it.id == id }.isDone)
+        repo.toggleDone(id)
+        assertFalse(repo.observeTasks().first().first { it.id == id }.isDone)
+    }
+
+    @Test
+    fun deleteTask_removesIt() = runTest {
+        val repo = repo()
+        val id = repo.addTask("删我")
+        repo.deleteTask(id)
+        assertEquals(0, repo.observeTasks().first().size)
+    }
+
+    @Test
+    fun observeTasks_incompleteBeforeComplete() = runTest {
+        val repo = repo()
+        val a = repo.addTask("A")
+        repo.addTask("B")
+        repo.toggleDone(a) // A 变完成，应排到后面
+        val tasks = repo.observeTasks().first()
+        assertEquals("B", tasks[0].title)
+        assertEquals("A", tasks[1].title)
+    }
+}
