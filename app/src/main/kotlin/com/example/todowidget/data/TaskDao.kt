@@ -9,10 +9,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY isDone ASC, createdAt ASC")
+    @Query("SELECT * FROM tasks ORDER BY isDone ASC, createdAt DESC, id DESC")
     fun observeAll(): Flow<List<Task>>
 
-    @Query("SELECT * FROM tasks ORDER BY isDone ASC, createdAt ASC")
+    @Query("SELECT * FROM tasks ORDER BY isDone ASC, createdAt DESC, id DESC")
     suspend fun getAll(): List<Task>
 
     @Query("SELECT * FROM tasks WHERE id = :id")

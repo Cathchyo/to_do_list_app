@@ -47,6 +47,26 @@ class TaskRepositoryTest {
     }
 
     @Test
+    fun observeTasks_newestFirst() = runTest {
+        val dao = FakeTaskDao()
+        val repo = TaskRepository(dao)
+        dao.insert(Task(title = "旧", createdAt = 1000))
+        dao.insert(Task(title = "新", createdAt = 2000))
+        val tasks = repo.observeTasks().first()
+        assertEquals("新", tasks[0].title)
+        assertEquals("旧", tasks[1].title)
+    }
+
+    @Test
+    fun observeTasks_sameCreatedAt_laterInsertFirst() = runTest {
+        val dao = FakeTaskDao()
+        val repo = TaskRepository(dao)
+        dao.insert(Task(title = "先", createdAt = 1000))
+        dao.insert(Task(title = "后", createdAt = 1000))
+        assertEquals("后", repo.observeTasks().first()[0].title)
+    }
+
+    @Test
     fun observeTasks_incompleteBeforeComplete() = runTest {
         val repo = repo()
         val a = repo.addTask("A")

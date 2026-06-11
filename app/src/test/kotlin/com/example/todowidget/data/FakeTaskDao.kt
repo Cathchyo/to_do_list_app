@@ -9,7 +9,11 @@ class FakeTaskDao : TaskDao {
     private var nextId = 1L
 
     private fun sorted(list: List<Task>): List<Task> =
-        list.sortedWith(compareBy({ it.isDone }, { it.createdAt }))
+        list.sortedWith(
+            compareBy<Task> { it.isDone }
+                .thenByDescending { it.createdAt }
+                .thenByDescending { it.id }
+        )
 
     override fun observeAll(): Flow<List<Task>> = state.map { sorted(it) }
 
