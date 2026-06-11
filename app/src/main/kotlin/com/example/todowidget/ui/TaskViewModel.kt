@@ -58,4 +58,9 @@ class TaskViewModel(
         repository.deleteTask(id)
         refreshWidget()
     }
+
+    fun restore(task: Task) = viewModelScope.launch {
+        repository.restore(task)
+        refreshWidget()
+    }
 }
