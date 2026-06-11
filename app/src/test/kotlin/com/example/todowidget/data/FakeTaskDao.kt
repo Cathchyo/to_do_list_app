@@ -22,7 +22,8 @@ class FakeTaskDao : TaskDao {
     override suspend fun getById(id: Long): Task? = state.value.find { it.id == id }
 
     override suspend fun insert(task: Task): Long {
-        val id = nextId++
+        // 对齐 Room 行为：显式 id 非 0 时按原 id 插入，0 才自增
+        val id = if (task.id != 0L) task.id else nextId++
         state.value = state.value + task.copy(id = id)
         return id
     }

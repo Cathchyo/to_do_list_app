@@ -20,6 +20,11 @@ class TaskRepository(private val dao: TaskDao) {
         dao.update(task.copy(isDone = !task.isDone))
     }
 
+    /** 恢复一条被删除的任务（保留原 id 与 createdAt，用于撤销删除）。 */
+    suspend fun restore(task: Task) {
+        dao.insert(task)
+    }
+
     suspend fun deleteTask(id: Long) {
         val task = dao.getById(id) ?: return
         dao.delete(task)

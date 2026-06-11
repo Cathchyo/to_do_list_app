@@ -47,6 +47,20 @@ class TaskRepositoryTest {
     }
 
     @Test
+    fun restore_bringsBackTaskWithOriginalIdAndCreatedAt() = runTest {
+        val dao = FakeTaskDao()
+        val repo = TaskRepository(dao)
+        val id = repo.addTask("误删")
+        val task = dao.getById(id)!!
+        repo.deleteTask(id)
+        repo.restore(task)
+        val restored = repo.observeTasks().first().single()
+        assertEquals(id, restored.id)
+        assertEquals(task.createdAt, restored.createdAt)
+        assertEquals("误删", restored.title)
+    }
+
+    @Test
     fun observeTasks_newestFirst() = runTest {
         val dao = FakeTaskDao()
         val repo = TaskRepository(dao)
