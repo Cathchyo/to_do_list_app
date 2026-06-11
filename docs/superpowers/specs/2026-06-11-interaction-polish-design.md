@@ -32,7 +32,7 @@
 
 ### App 主界面(`TaskListScreen.kt`、`TaskViewModel.kt`、`TaskRepository.kt`)
 
-- **标题栏**:Scaffold `topBar` 显示 `待办 · N`(N = 未完成数)。
+- **标题**:页面顶部大标题 `待办 · N`(N = 未完成数;不用 Material3 实验性 TopAppBar,普通 Text 即可)。
 - **键盘回车添加**:输入框 `imeAction = Done`,回车即添加并清空输入,不收起键盘,支持连续录入。+ 按钮保留。
 - **整行点击切换完成**:行加 `clickable { toggle }`,checkbox 保持原有行为,触控目标变成整行。
 - **长文本**:任务标题 `maxLines = 2`,超出省略;已完成任务在划线基础上再置灰。
