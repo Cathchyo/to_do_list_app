@@ -47,8 +47,10 @@ class TaskViewModel(
     }
 
     fun startAdd() {
+        android.util.Log.d("FAB_DEBUG", "startAdd() called, setting addingNew=true")
         _editingTaskId.value = null
         _addingNew.value = true
+        android.util.Log.d("FAB_DEBUG", "addingNew is now ${_addingNew.value}")
     }
 
     fun confirmAdd(title: String) = viewModelScope.launch {
@@ -66,16 +68,21 @@ class TaskViewModel(
     // 请求被静默搁置；改为在前台进程内直接渲染 RemoteViews 并同步推送。
     @OptIn(ExperimentalGlanceApi::class)
     private suspend fun refreshWidget() {
-        val widgetManager = AppWidgetManager.getInstance(appContext)
-        val widgetIds = widgetManager.getAppWidgetIds(
-            ComponentName(appContext, TodoWidgetReceiver::class.java)
-        )
-        if (widgetIds.isEmpty()) return
-        val glanceManager = GlanceAppWidgetManager(appContext)
-        val widget = TodoWidget()
-        widgetIds.forEach { widgetId ->
-            val glanceId = glanceManager.getGlanceIdBy(widgetId)
-            widgetManager.updateAppWidget(widgetId, widget.compose(appContext, glanceId))
+        try {
+            val widgetManager = AppWidgetManager.getInstance(appContext)
+            val widgetIds = widgetManager.getAppWidgetIds(
+                ComponentName(appContext, TodoWidgetReceiver::class.java)
+            )
+            if (widgetIds.isEmpty()) return
+            val glanceManager = GlanceAppWidgetManager(appContext)
+            val widget = TodoWidget()
+            widgetIds.forEach { widgetId ->
+                val glanceId = glanceManager.getGlanceIdBy(widgetId)
+                widgetManager.updateAppWidget(widgetId, widget.compose(appContext, glanceId))
+            }
+        } catch (e: IllegalStateException) {
+            // Glance 不允许并发 session（Another session has started），跳过本次刷新
+            android.util.Log.w("TaskViewModel", "Widget refresh skipped: ${e.message}")
         }
     }
 

@@ -20,7 +20,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.safeContent
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -130,25 +131,40 @@ private fun PendingScreen(
     val listState = rememberLazyListState()
     val deleteTask = rememberBatchDeleter(snackbarHostState, viewModel)
 
+    // ColorOS doesn't honour systemGestureExclusionRects for its proprietary gesture layer
+    // above the mandatory zone. Compute a safe bottom inset that lifts the FAB clear of it.
+    val density = LocalDensity.current
+    val mandatoryPx = WindowInsets.mandatorySystemGestures.getBottom(density)
+    val navBarPx = WindowInsets.navigationBars.getBottom(density)
+    val safeBottomInset = remember(mandatoryPx, navBarPx, density) {
+        val extraPx = with(density) { 64.dp.roundToPx() }
+        maxOf(mandatoryPx, navBarPx) + extraPx
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets(bottom = safeBottomInset),
         floatingActionButton = {
             val view = LocalView.current
             FloatingActionButton(
-                onClick = { viewModel.startAdd() },
+                onClick = {
+                    android.util.Log.d("FAB_DEBUG", "onClick fired — touch reached app")
+                    viewModel.startAdd()
+                },
                 modifier = Modifier.onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    android.util.Log.d("FAB_DEBUG", "FAB bounds in root: ${b.left.toInt()},${b.top.toInt()} → ${b.right.toInt()},${b.bottom.toInt()}")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val b = coords.boundsInRoot()
                         view.systemGestureExclusionRects = listOf(
                             AndroidRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                         )
+                        android.util.Log.d("FAB_DEBUG", "systemGestureExclusionRects registered")
                     }
                 }
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "添加任务")
             }
-        },
-        contentWindowInsets = WindowInsets.safeContent
+        }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -305,6 +321,7 @@ private fun EditingCard(
     var text by remember { mutableStateOf(initialText) }
     val focusRequester = remember { FocusRequester() }
     var isCancelling by remember { mutableStateOf(false) }
+    var wasFocused by remember { mutableStateOf(false) }
 
     // BackHandler 在卡片内部处理：先标记取消，再取消编辑
     BackHandler {
@@ -331,10 +348,13 @@ private fun EditingCard(
                 .padding(16.dp)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focusState ->
-                    if (!focusState.isFocused && !isCancelling) {
+                    if (focusState.isFocused) {
+                        wasFocused = true
+                    } else if (wasFocused && !isCancelling) {
+                        // 只有卡片曾经真正获焦后再失焦才保存，
+                        // 避免 Compose 初始化时的 clearFocus 误触发
                         onSave(text)
                     }
-                    // 每次焦点变化后重置，防止下次失焦误跳过保存
                     if (!focusState.isFocused) isCancelling = false
                 },
             textStyle = MaterialTheme.typography.bodyLarge.copy(
