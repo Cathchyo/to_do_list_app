@@ -1,14 +1,24 @@
 package com.example.todowidget.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -19,9 +29,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,19 +55,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.todowidget.data.Task
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class TodoScreen { Pending, Completed }
+
+private enum class SwipeAnchor { Resting, Left, Right }
 
 @Composable
 fun TaskListScreen(viewModel: TaskViewModel) {
@@ -155,10 +173,12 @@ private fun PendingScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(tasks, key = { it.id }) { task ->
-                        TaskRow(
+                        SwipeableTaskRow(
                             task = task,
                             onToggle = { viewModel.toggle(task.id) },
-                            onDelete = { deleteTask(task) }
+                            onDelete = { deleteTask(task) },
+                            onEdit = { viewModel.startEdit(task.id) },
+                            swipeEnabled = true
                         )
                     }
                 }
@@ -200,11 +220,13 @@ private fun CompletedScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(tasks, key = { it.id }) { task ->
-                        // 取消勾选即移回待办页（行带消除动画）
-                        TaskRow(
+                        // 右滑即移回待办页（行带消除动画）
+                        SwipeableTaskRow(
                             task = task,
                             onToggle = { viewModel.toggle(task.id) },
-                            onDelete = { deleteTask(task) }
+                            onDelete = { deleteTask(task) },
+                            onEdit = { viewModel.startEdit(task.id) },
+                            swipeEnabled = true
                         )
                     }
                 }
@@ -246,34 +268,131 @@ private fun rememberBatchDeleter(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LazyItemScope.TaskRow(task: Task, onToggle: () -> Unit, onDelete: () -> Unit) {
+private fun LazyItemScope.SwipeableTaskRow(
+    task: Task,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    onEdit: () -> Unit,
+    swipeEnabled: Boolean
+) {
+    val density = LocalDensity.current
+    val state = remember {
+        AnchoredDraggableState(
+            initialValue = SwipeAnchor.Resting,
+            positionalThreshold = { totalDistance -> totalDistance * 0.5f },
+            velocityThreshold = { with(density) { 1000.dp.toPx() } },
+            snapAnimationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            decayAnimationSpec = exponentialDecay()
+        )
+    }
+
+    var itemWidth by remember { mutableFloatStateOf(0f) }
+    val swipeThreshold = itemWidth * 0.4f
+
+    // 更新锚点（等尺寸已知）
+    LaunchedEffect(itemWidth) {
+        if (itemWidth > 0f) {
+            state.updateAnchors(DraggableAnchors {
+                SwipeAnchor.Resting at 0f
+                SwipeAnchor.Left at -swipeThreshold
+                SwipeAnchor.Right at swipeThreshold
+            })
+        }
+    }
+
+    // 触发动作
+    LaunchedEffect(state.currentValue) {
+        when (state.currentValue) {
+            SwipeAnchor.Left -> { onDelete(); state.snapTo(SwipeAnchor.Resting) }
+            SwipeAnchor.Right -> { onToggle(); state.snapTo(SwipeAnchor.Resting) }
+            SwipeAnchor.Resting -> Unit
+        }
+    }
+
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    // 完成状态只由勾选框控制；点文字展开/收起全文，长按复制整条文字
     var expanded by remember { mutableStateOf(false) }
-    Row(
-        // animateItem：删除/移动时平滑淡出并补位，而不是生硬跳动
-        modifier = Modifier.fillMaxWidth().animateItem(),
-        verticalAlignment = Alignment.CenterVertically
+    var hasOverflow by remember { mutableStateOf(false) }
+
+    val rawOffset = if (state.offset.isNaN()) 0f else state.offset
+    val progress = if (swipeThreshold > 0f) (rawOffset / swipeThreshold).coerceIn(-1f, 1f) else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateItem()
+            .onSizeChanged { itemWidth = it.width.toFloat() }
     ) {
-        Checkbox(checked = task.isDone, onCheckedChange = { onToggle() })
-        Text(
-            text = task.title,
-            modifier = Modifier.weight(1f).combinedClickable(
-                onClick = { expanded = !expanded },
-                onLongClick = {
-                    clipboard.setText(AnnotatedString(task.title))
-                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-                }
-            ),
-            maxLines = if (expanded) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Ellipsis,
-            textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
-            color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurface
-        )
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, contentDescription = "删除")
+        // 左滑背景（红色 + 删除图标）
+        if (progress < 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFD32F2F).copy(alpha = (-progress).coerceIn(0f, 1f))),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = (-progress).coerceIn(0f, 1f)),
+                    modifier = Modifier.padding(end = 16.dp)
+                )
+            }
+        }
+
+        // 右滑背景（绿色 + 完成图标）
+        if (progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF388E3C).copy(alpha = progress.coerceIn(0f, 1f))),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = progress.coerceIn(0f, 1f)),
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+            }
+        }
+
+        // 任务行内容（可拖动层）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(rawOffset.roundToInt(), 0) }
+                .then(
+                    if (swipeEnabled) Modifier.anchoredDraggable(state, Orientation.Horizontal)
+                    else Modifier
+                )
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = task.title,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 12.dp, horizontal = 8.dp)
+                    .combinedClickable(
+                        onClick = {
+                            when {
+                                hasOverflow && !expanded -> expanded = true
+                                else -> onEdit()
+                            }
+                        },
+                        onLongClick = {
+                            clipboard.setText(AnnotatedString(task.title))
+                            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                        }
+                    ),
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result -> hasOverflow = result.hasVisualOverflow },
+                textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
+                color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
