@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -65,10 +66,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import android.graphics.Rect as AndroidRect
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -127,10 +133,22 @@ private fun PendingScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { viewModel.startAdd() }) {
+            val view = LocalView.current
+            FloatingActionButton(
+                onClick = { viewModel.startAdd() },
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val b = coords.boundsInRoot()
+                        view.systemGestureExclusionRects = listOf(
+                            AndroidRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                        )
+                    }
+                }
+            ) {
                 Icon(Icons.Filled.Add, contentDescription = "添加任务")
             }
-        }
+        },
+        contentWindowInsets = WindowInsets.safeContent
     ) { padding ->
         Column(
             modifier = Modifier
