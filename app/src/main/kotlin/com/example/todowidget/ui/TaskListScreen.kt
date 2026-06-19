@@ -69,7 +69,6 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -287,8 +286,6 @@ private fun EditingCard(
 ) {
     var text by remember { mutableStateOf(initialText) }
     val focusRequester = remember { FocusRequester() }
-    @Suppress("UNUSED_VARIABLE")
-    val focusManager = LocalFocusManager.current
     var isCancelling by remember { mutableStateOf(false) }
 
     // BackHandler 在卡片内部处理：先标记取消，再取消编辑
