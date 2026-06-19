@@ -16,15 +16,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,10 +35,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -55,12 +60,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -110,51 +119,36 @@ private fun PendingScreen(
     viewModel: TaskViewModel,
     onOpenCompleted: () -> Unit
 ) {
-    var input by remember { mutableStateOf("") }
+    val editingTaskId by viewModel.editingTaskId.collectAsState()
+    val addingNew by viewModel.addingNew.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val deleteTask = rememberBatchDeleter(snackbarHostState, viewModel)
 
-    // 新增任务后请求滚到顶部；真正滚动要等列表里出现新任务（插入是异步的），
-    // 否则会滚到旧的第一项，新任务被顶到可视区域上方反而看不见。
-    var scrollToTopRequested by remember { mutableStateOf(false) }
-    val topTaskId = tasks.firstOrNull()?.id
-    LaunchedEffect(topTaskId, scrollToTopRequested) {
-        if (scrollToTopRequested && tasks.isNotEmpty()) {
-            listState.animateScrollToItem(0)
-            scrollToTopRequested = false
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { viewModel.startAdd() }) {
+                Icon(Icons.Filled.Add, contentDescription = "添加任务")
+            }
         }
-    }
-
-    fun submit() {
-        if (input.isBlank()) return
-        // singleLine 输入框已剥离换行，一次回车只会新增一条任务
-        viewModel.add(input)
-        input = ""
-        scrollToTopRequested = true
-    }
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            Text(
-                text = if (tasks.isNotEmpty()) "待办 · ${tasks.size}" else "待办",
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("添加待办…") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    // 自定义 onDone 后 IME 不会自动收起，支持连续录入
-                    keyboardActions = KeyboardActions(onDone = { submit() })
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+                .windowInsetsPadding(WindowInsets.ime)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(vertical = 12.dp)
+            ) {
+                Text(
+                    text = if (tasks.isNotEmpty()) "待办 · ${tasks.size}" else "待办",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { submit() }) {
-                    Icon(Icons.Filled.Add, contentDescription = "添加")
-                }
                 IconButton(onClick = onOpenCompleted) {
                     Icon(
                         Icons.Filled.CheckCircle,
@@ -162,7 +156,7 @@ private fun PendingScreen(
                     )
                 }
             }
-            if (tasks.isEmpty()) {
+            if (tasks.isEmpty() && !addingNew) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("暂无待办 🎉", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -172,14 +166,33 @@ private fun PendingScreen(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    // 新增任务卡片（FAB 触发）
+                    if (addingNew) {
+                        item(key = "new_task_card") {
+                            EditingCard(
+                                initialText = "",
+                                onSave = { title -> viewModel.confirmAdd(title) },
+                                onCancel = { viewModel.cancelEdit() }
+                            )
+                        }
+                    }
+
                     items(tasks, key = { it.id }) { task ->
-                        SwipeableTaskRow(
-                            task = task,
-                            onToggle = { viewModel.toggle(task.id) },
-                            onDelete = { deleteTask(task) },
-                            onEdit = { viewModel.startEdit(task.id) },
-                            swipeEnabled = true
-                        )
+                        if (task.id == editingTaskId) {
+                            EditingCard(
+                                initialText = task.title,
+                                onSave = { newTitle -> viewModel.saveEdit(task.id, newTitle) },
+                                onCancel = { viewModel.cancelEdit() }
+                            )
+                        } else {
+                            SwipeableTaskRow(
+                                task = task,
+                                onToggle = { viewModel.toggle(task.id) },
+                                onDelete = { deleteTask(task) },
+                                onEdit = { viewModel.startEdit(task.id) },
+                                swipeEnabled = editingTaskId == null && !addingNew
+                            )
+                        }
                     }
                 }
             }
@@ -263,6 +276,67 @@ private fun rememberBatchDeleter(
             }
             pendingDeleted.clear()
         }
+    }
+}
+
+@Composable
+private fun EditingCard(
+    initialText: String,
+    onSave: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var text by remember { mutableStateOf(initialText) }
+    val focusRequester = remember { FocusRequester() }
+    @Suppress("UNUSED_VARIABLE")
+    val focusManager = LocalFocusManager.current
+    var isCancelling by remember { mutableStateOf(false) }
+
+    // BackHandler 在卡片内部处理：先标记取消，再取消编辑
+    BackHandler {
+        isCancelling = true
+        onCancel()
+    }
+
+    // 自动获焦，键盘弹起
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        BasicTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focusState ->
+                    if (!focusState.isFocused && !isCancelling) {
+                        onSave(text)
+                    }
+                    // 每次焦点变化后重置，防止下次失焦误跳过保存
+                    if (!focusState.isFocused) isCancelling = false
+                },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = MaterialTheme.colorScheme.onSurface
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+            decorationBox = { innerTextField ->
+                if (text.isEmpty()) {
+                    Text(
+                        text = "输入任务内容…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                innerTextField()
+            }
+        )
     }
 }
 
