@@ -90,4 +90,29 @@ class TaskRepositoryTest {
         assertEquals("B", tasks[0].title)
         assertEquals("A", tasks[1].title)
     }
+
+    @Test
+    fun updateTask_changesTitle() = runTest {
+        val repo = repo()
+        val id = repo.addTask("旧标题")
+        repo.updateTask(id, "新标题")
+        val task = repo.observeTasks().first().single()
+        assertEquals("新标题", task.title)
+        assertFalse(task.isDone) // isDone 不变
+    }
+
+    @Test
+    fun updateTask_blankTitle_isIgnored() = runTest {
+        val repo = repo()
+        val id = repo.addTask("原文")
+        repo.updateTask(id, "   ")
+        assertEquals("原文", repo.observeTasks().first().single().title)
+    }
+
+    @Test
+    fun updateTask_nonExistentId_doesNothing() = runTest {
+        val repo = repo()
+        repo.updateTask(999L, "幽灵")
+        assertEquals(0, repo.observeTasks().first().size)
+    }
 }

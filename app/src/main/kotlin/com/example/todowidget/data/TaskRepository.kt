@@ -29,4 +29,11 @@ class TaskRepository(private val dao: TaskDao) {
         val task = dao.getById(id) ?: return
         dao.delete(task)
     }
+
+    suspend fun updateTask(id: Long, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        val task = dao.getById(id) ?: return
+        dao.update(task.copy(title = trimmed))
+    }
 }
