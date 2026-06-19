@@ -237,7 +237,7 @@ private fun CompletedScreen(
                             task = task,
                             onToggle = { viewModel.toggle(task.id) },
                             onDelete = { deleteTask(task) },
-                            onEdit = { viewModel.startEdit(task.id) },
+                            onEdit = {},
                             swipeEnabled = true
                         )
                     }
