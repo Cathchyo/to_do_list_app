@@ -12,8 +12,10 @@ import com.example.todowidget.data.Task
 import com.example.todowidget.data.TaskRepository
 import com.example.todowidget.widget.TodoWidget
 import com.example.todowidget.widget.TodoWidgetReceiver
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -26,6 +28,39 @@ class TaskViewModel(
         repository.observeTasks().stateIn(
             viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
         )
+
+    private val _editingTaskId = MutableStateFlow<Long?>(null)
+    val editingTaskId: StateFlow<Long?> = _editingTaskId.asStateFlow()
+
+    private val _addingNew = MutableStateFlow(false)
+    val addingNew: StateFlow<Boolean> = _addingNew.asStateFlow()
+
+    fun startEdit(id: Long) {
+        _addingNew.value = false
+        _editingTaskId.value = id
+    }
+
+    fun saveEdit(id: Long, newTitle: String) = viewModelScope.launch {
+        _editingTaskId.value = null
+        repository.updateTask(id, newTitle)
+        refreshWidget()
+    }
+
+    fun startAdd() {
+        _editingTaskId.value = null
+        _addingNew.value = true
+    }
+
+    fun confirmAdd(title: String) = viewModelScope.launch {
+        _addingNew.value = false
+        repository.addTask(title)
+        refreshWidget()
+    }
+
+    fun cancelEdit() {
+        _editingTaskId.value = null
+        _addingNew.value = false
+    }
 
     // ColorOS 等厂商系统会冻结后台 WorkManager 会话，导致 Glance updateAll 的刷新
     // 请求被静默搁置；改为在前台进程内直接渲染 RemoteViews 并同步推送。
