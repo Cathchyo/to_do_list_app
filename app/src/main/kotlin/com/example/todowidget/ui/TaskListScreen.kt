@@ -130,6 +130,17 @@ private fun PendingScreen(
         }
     }
 
+    // 一次只开一行：记录当前露出按钮的行
+    var openRowId by remember { mutableStateOf<Long?>(null) }
+    // 列表滚动时收起已打开的行
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) openRowId = null
+    }
+    // 打开编辑/新增浮层时收起所有露出的按钮
+    LaunchedEffect(addingNew, editingTaskId) {
+        if (addingNew || editingTaskId != null) openRowId = null
+    }
+
     // ColorOS doesn't honour systemGestureExclusionRects for its proprietary gesture layer
     // above the mandatory zone. Compute a safe bottom inset that lifts the FAB clear of it.
     val density = LocalDensity.current
@@ -197,11 +208,19 @@ private fun PendingScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(tasks, key = { it.id }) { task ->
-                            SwipeableTaskRow(
+                            SwipeRevealRow(
                                 task = task,
-                                onToggle = { viewModel.toggle(task.id) },
+                                leadingLabel = "完成",
+                                leadingIcon = Icons.Filled.Check,
+                                leadingColor = Color(0xFF388E3C),
+                                onLeadingAction = { viewModel.toggle(task.id) },
                                 onDelete = { deleteTask(task) },
                                 onEdit = { viewModel.startEdit(task.id) },
+                                isOpen = openRowId == task.id,
+                                onOpenChange = { open ->
+                                    openRowId = if (open) task.id
+                                    else if (openRowId == task.id) null else openRowId
+                                },
                                 swipeEnabled = editingTaskId == null && !addingNew
                             )
                         }
