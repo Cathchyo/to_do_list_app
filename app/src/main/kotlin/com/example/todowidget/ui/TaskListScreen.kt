@@ -29,16 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,9 +58,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import android.graphics.Rect as AndroidRect
@@ -77,7 +70,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -145,79 +137,59 @@ private fun PendingScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(bottom = safeBottomInset),
         floatingActionButton = {
-            val view = LocalView.current
-            FloatingActionButton(
-                onClick = {
-                    android.util.Log.d("FAB_DEBUG", "onClick fired — touch reached app")
-                    viewModel.startAdd()
-                },
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    val b = coords.boundsInRoot()
-                    android.util.Log.d("FAB_DEBUG", "FAB bounds in root: ${b.left.toInt()},${b.top.toInt()} → ${b.right.toInt()},${b.bottom.toInt()}")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        view.systemGestureExclusionRects = listOf(
-                            AndroidRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                        )
-                        android.util.Log.d("FAB_DEBUG", "systemGestureExclusionRects registered")
-                    }
-                }
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "添加任务")
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .windowInsetsPadding(WindowInsets.ime)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 12.dp)
-            ) {
-                Text(
-                    text = if (tasks.isNotEmpty()) "待办 · ${tasks.size}" else "待办",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onOpenCompleted) {
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = if (completedCount > 0) "已完成（$completedCount）" else "已完成"
-                    )
-                }
-            }
-            if (tasks.isEmpty() && !addingNew) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无待办 🎉", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    // 新增任务卡片（FAB 触发）
-                    if (addingNew) {
-                        item(key = "new_task_card") {
-                            EditingCard(
-                                initialText = "",
-                                onSave = { title -> viewModel.saveNewTask(title) },
-                                onCancel = { viewModel.discardEditor() }
+            if (!addingNew && editingTaskId == null) {
+                val view = LocalView.current
+                FloatingActionButton(
+                    onClick = { viewModel.startAdd() },
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            view.systemGestureExclusionRects = listOf(
+                                AndroidRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                             )
                         }
                     }
-
-                    items(tasks, key = { it.id }) { task ->
-                        if (task.id == editingTaskId) {
-                            EditingCard(
-                                initialText = task.title,
-                                onSave = { newTitle -> viewModel.saveEditedTask(task.id, newTitle) },
-                                onCancel = { viewModel.discardEditor() }
-                            )
-                        } else {
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "添加任务")
+                }
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 16.dp)
+                    .windowInsetsPadding(WindowInsets.ime)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                ) {
+                    Text(
+                        text = if (tasks.isNotEmpty()) "待办 · ${tasks.size}" else "待办",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onOpenCompleted) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = if (completedCount > 0) "已完成（$completedCount）" else "已完成"
+                        )
+                    }
+                }
+                if (tasks.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无待办 🎉", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(tasks, key = { it.id }) { task ->
                             SwipeableTaskRow(
                                 task = task,
                                 onToggle = { viewModel.toggle(task.id) },
@@ -229,6 +201,14 @@ private fun PendingScreen(
                     }
                 }
             }
+
+            TaskEditorHost(
+                addingNew = addingNew,
+                editingTask = tasks.firstOrNull { it.id == editingTaskId },
+                onSaveNew = { viewModel.saveNewTask(it) },
+                onSaveEdit = { id, title -> viewModel.saveEditedTask(id, title) },
+                onDiscard = { viewModel.discardEditor() }
+            )
         }
     }
 }
@@ -309,69 +289,6 @@ private fun rememberBatchDeleter(
             }
             pendingDeleted.clear()
         }
-    }
-}
-
-@Composable
-private fun EditingCard(
-    initialText: String,
-    onSave: (String) -> Unit,
-    onCancel: () -> Unit
-) {
-    var text by remember { mutableStateOf(initialText) }
-    val focusRequester = remember { FocusRequester() }
-    var isCancelling by remember { mutableStateOf(false) }
-    var wasFocused by remember { mutableStateOf(false) }
-
-    // BackHandler 在卡片内部处理：先标记取消，再取消编辑
-    BackHandler {
-        isCancelling = true
-        onCancel()
-    }
-
-    // 自动获焦，键盘弹起
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-    ) {
-        BasicTextField(
-            value = text,
-            onValueChange = { text = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .focusRequester(focusRequester)
-                .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        wasFocused = true
-                    } else if (wasFocused && !isCancelling) {
-                        // 只有卡片曾经真正获焦后再失焦才保存，
-                        // 避免 Compose 初始化时的 clearFocus 误触发
-                        onSave(text)
-                    }
-                    if (!focusState.isFocused) isCancelling = false
-                },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onSurface
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-            decorationBox = { innerTextField ->
-                if (text.isEmpty()) {
-                    Text(
-                        text = "输入任务内容…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                innerTextField()
-            }
-        )
     }
 }
 
