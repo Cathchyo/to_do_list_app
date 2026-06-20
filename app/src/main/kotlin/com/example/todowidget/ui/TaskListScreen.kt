@@ -123,6 +123,13 @@ private fun PendingScreen(
     val listState = rememberLazyListState()
     val deleteTask = rememberBatchDeleter(snackbarHostState, viewModel)
 
+    // 成功新增任务后把列表平滑滚到顶部，让用户看到刚加的任务（新任务排在最前）。
+    LaunchedEffect(Unit) {
+        viewModel.scrollToTop.collect {
+            listState.animateScrollToItem(0)
+        }
+    }
+
     // ColorOS doesn't honour systemGestureExclusionRects for its proprietary gesture layer
     // above the mandatory zone. Compute a safe bottom inset that lifts the FAB clear of it.
     val density = LocalDensity.current
