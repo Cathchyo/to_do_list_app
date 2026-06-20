@@ -204,8 +204,8 @@ private fun PendingScreen(
                         item(key = "new_task_card") {
                             EditingCard(
                                 initialText = "",
-                                onSave = { title -> viewModel.confirmAdd(title) },
-                                onCancel = { viewModel.cancelEdit() }
+                                onSave = { title -> viewModel.saveNewTask(title) },
+                                onCancel = { viewModel.discardEditor() }
                             )
                         }
                     }
@@ -214,8 +214,8 @@ private fun PendingScreen(
                         if (task.id == editingTaskId) {
                             EditingCard(
                                 initialText = task.title,
-                                onSave = { newTitle -> viewModel.saveEdit(task.id, newTitle) },
-                                onCancel = { viewModel.cancelEdit() }
+                                onSave = { newTitle -> viewModel.saveEditedTask(task.id, newTitle) },
+                                onCancel = { viewModel.discardEditor() }
                             )
                         } else {
                             SwipeableTaskRow(
