@@ -44,9 +44,11 @@ class _TaskListScreenState extends State<TaskListScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 回到前台时重新读取:期间桌面小组件可能直接改过数据库
+    // 回到前台时:重新读取数据(桌面小组件可能直接改过数据库),
+    // 并强制刷新小组件(防止它停留在旧的空状态)
     if (state == AppLifecycleState.resumed) {
       widget.repository.reload();
+      NativeBridge.refreshWidget();
     }
   }
 

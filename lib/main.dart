@@ -10,6 +10,8 @@ Future<void> main() async {
   // 数据变更后通知桌面小组件刷新(镜像原版 TaskViewModel.refreshWidget)
   final repository = TaskRepository(onDataChanged: NativeBridge.refreshWidget);
   await repository.init();
+  // 启动即刷一次小组件,防止它停留在旧的空状态
+  NativeBridge.refreshWidget();
   runApp(TodoApp(repository: repository));
 }
 

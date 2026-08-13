@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
+import android.util.Log
 import android.widget.RemoteViews
 import com.example.todo_widget.MainActivity
 import com.example.todo_widget.R
@@ -82,10 +83,11 @@ class TodoWidgetProvider : AppWidgetProvider() {
     }
 
     private fun render(context: Context, manager: AppWidgetManager, widgetId: Int) {
-        // 数据库不存在(首次安装未打开过 App)时按空列表渲染,不崩溃
+        // 数据库不存在(首次安装未打开过 App)时按空列表渲染,不崩溃;异常记日志便于排查
         val tasks = try {
             getPendingTasks(context)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "读取待办失败(按空列表渲染): ${e.message}", e)
             emptyList()
         }
         val shown = tasks.take(maxRowsFor(context, manager, widgetId))
@@ -163,6 +165,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        private const val TAG = "TodoWidget"
         const val ACTION_TOGGLE = "com.example.todo_widget.ACTION_TOGGLE"
         const val EXTRA_TASK_ID = "task_id"
         const val MAX_ROWS = 10
