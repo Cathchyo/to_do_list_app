@@ -74,11 +74,11 @@ class TodoWidgetProvider : AppWidgetProvider() {
 
     /** 按小组件当前高度计算可显示行数:标题约 48dp,每行约 34dp。 */
     private fun maxRowsFor(context: Context, manager: AppWidgetManager, widgetId: Int): Int {
-        val density = context.resources.displayMetrics.density
-        val minHeightPx = manager.getAppWidgetOptions(widgetId)
+        // AppWidget options 中的尺寸本来就是 dp，不可再除以 density。
+        val minHeightDp = manager.getAppWidgetOptions(widgetId)
             .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, -1)
-        if (minHeightPx <= 0) return MAX_ROWS
-        val rows = ((minHeightPx / density - HEADER_DP) / ROW_DP).toInt()
+        if (minHeightDp <= 0) return MAX_ROWS
+        val rows = ((minHeightDp - HEADER_DP) / ROW_DP).toInt()
         return rows.coerceIn(1, MAX_ROWS)
     }
 
@@ -94,6 +94,8 @@ class TodoWidgetProvider : AppWidgetProvider() {
         val remaining = tasks.size - shown.size
 
         val views = RemoteViews(context.packageName, R.layout.todo_widget)
+        // RemoteViews 会被桌面进程重复应用，先清空动态子项，避免旧列表残留或累加。
+        views.removeAllViews(R.id.widget_rows)
         val openApp = PendingIntent.getActivity(
             context, 0,
             Intent(context, MainActivity::class.java),
