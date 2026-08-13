@@ -1,0 +1,28 @@
+name: todo_widget
+description: "待办清单 App(带桌面小组件),Kotlin/Compose 版重写为 Flutter。"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # SQLite 持久化(与桌面小组件共享同一个 todo.db)
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  # 桌面小组件:从 Dart 侧触发原生 provider 刷新
+  home_widget: ^0.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # 纯 Dart 环境的内存数据库,用于单元测试
+  sqflite_common_ffi: ^2.3.6
+
+flutter:
+  uses-material-design: true

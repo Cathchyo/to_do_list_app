@@ -1,0 +1,149 @@
+package com.example.todo_widget.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.widget.RemoteViews
+import com.example.todo_widget.MainActivity
+import com.example.todo_widget.R
+
+/**
+ * 桌面小组件(原 Kotlin 版 TodoWidget + TodoWidgetReceiver + ToggleTaskAction 的 Flutter 版移植):
+ * - 直接读写 App 的 sqflite 数据库(todo.db),与 Flutter 侧共享数据
+ * - 显示待办列表(最多 6 条),点 ☐ 在桌面直接切换完成状态
+ * - 点击任务文字 / 标题 / 底部提示打开 App
+ * - 每次数据变更后由 App 内 Dart 代码调用 updateAppWidget 触发刷新,
+ *   本 provider 内 toggle 后也会同步通知 App 刷新
+ */
+class TodoWidgetProvider : AppWidgetProvider() {
+
+    companion object {
+        const val ACTION_TOGGLE = "com.example.todo_widget.ACTION_TOGGLE"
+        const val EXTRA_TASK_ID = "task_id"
+        const val ACTION_DATA_CHANGED = "com.example.todo_widget.TODO_DATA_CHANGED"
+        const val MAX_ROWS = 6
+    }
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        appWidgetIds.forEach { render(context, appWidgetManager, it) }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_TOGGLE) {
+            val taskId = intent.getLongExtra(EXTRA_TASK_ID, -1L)
+            if (taskId < 0) return
+            toggleTask(context, taskId)
+        }
+    }
+
+    private fun toggleTask(context: Context, taskId: Long) {
+        try {
+            val db = openDatabase(context)
+            db.execSQL("UPDATE tasks SET isDone = 1 - isDone WHERE id = ?", arrayOf(taskId))
+            db.close()
+        } catch (_: Exception) {
+            return
+        }
+        // 同步两个方向:刷新自己,并通知 App 内存视图
+        updateAll(context)
+        context.sendBroadcast(Intent(ACTION_DATA_CHANGED))
+    }
+
+    private fun updateAll(context: Context) {
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = manager.getAppWidgetIds(
+            ComponentName(context, TodoWidgetProvider::class.java)
+        )
+        ids.forEach { render(context, manager, it) }
+    }
+
+    private fun render(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        // 数据库不存在(首次安装未打开过 App)时按空列表渲染,不崩溃
+        val tasks = try {
+            getPendingTasks(context)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val shown = tasks.take(MAX_ROWS)
+        val remaining = tasks.size - shown.size
+
+        val views = RemoteViews(context.packageName, R.layout.todo_widget)
+        val openApp = PendingIntent.getActivity(
+            context, 0,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_root, openApp)
+        views.setOnClickPendingIntent(R.id.widget_title, openApp)
+
+        views.setTextViewText(
+            R.id.widget_title,
+            if (tasks.isEmpty()) "待办" else "待办 · ${tasks.size}"
+        )
+        if (tasks.isEmpty()) {
+            views.setViewVisibility(R.id.widget_empty, android.view.View.VISIBLE)
+            views.setViewVisibility(R.id.widget_rows, android.view.View.GONE)
+        } else {
+            views.setViewVisibility(R.id.widget_empty, android.view.View.GONE)
+            views.setViewVisibility(R.id.widget_rows, android.view.View.VISIBLE)
+            shown.forEach { (id, title) ->
+                val row = RemoteViews(context.packageName, R.layout.todo_widget_row)
+                row.setTextViewText(R.id.widget_check, "☐")
+                row.setTextViewText(R.id.widget_text, title)
+                row.setOnClickPendingIntent(
+                    R.id.widget_check,
+                    PendingIntent.getBroadcast(
+                        context, id.toInt(),
+                        Intent(context, TodoWidgetProvider::class.java)
+                            .setAction(ACTION_TOGGLE)
+                            .putExtra(EXTRA_TASK_ID, id),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+                row.setOnClickPendingIntent(R.id.widget_text, openApp)
+                views.addView(R.id.widget_rows, row)
+            }
+            if (remaining > 0) {
+                val hint = RemoteViews(context.packageName, R.layout.todo_widget_row)
+                hint.setTextViewText(R.id.widget_text, "还有 $remaining 项…")
+                hint.setTextViewText(R.id.widget_check, "")
+                hint.setOnClickPendingIntent(R.id.widget_text, openApp)
+                views.addView(R.id.widget_rows, hint)
+            }
+        }
+        manager.updateAppWidget(widgetId, views)
+    }
+
+    private fun openDatabase(context: Context): SQLiteDatabase =
+        SQLiteDatabase.openDatabase(
+            context.getDatabasePath("todo.db").path, null,
+            SQLiteDatabase.OPEN_READWRITE
+        ).also { it.execSQL("PRAGMA busy_timeout = 5000") }
+
+    private fun getPendingTasks(context: Context): List<Pair<Long, String>> {
+        val db = openDatabase(context)
+        return try {
+            val result = mutableListOf<Pair<Long, String>>()
+            db.query(
+                "tasks", arrayOf("id", "title"), "isDone = 0", null, null, null,
+                "createdAt DESC, id DESC"
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    result += cursor.getLong(0) to cursor.getString(1)
+                }
+            }
+            result
+        } finally {
+            db.close()
+        }
+    }
+}
