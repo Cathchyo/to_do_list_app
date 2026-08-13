@@ -7,26 +7,22 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.os.Bundle
 import android.widget.RemoteViews
 import com.example.todo_widget.MainActivity
 import com.example.todo_widget.R
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 桌面小组件(原 Kotlin 版 TodoWidget + TodoWidgetReceiver + ToggleTaskAction 的 Flutter 版移植):
+ * 桌面小组件(原 Kotlin 版 TodoWidget 的 Flutter 版移植):
  * - 直接读写 App 的 sqflite 数据库(todo.db),与 Flutter 侧共享数据
- * - 显示待办列表(最多 6 条),点 ☐ 在桌面直接切换完成状态
- * - 点击任务文字 / 标题 / 底部提示打开 App
- * - 每次数据变更后由 App 内 Dart 代码调用 updateAppWidget 触发刷新,
- *   本 provider 内 toggle 后也会同步通知 App 刷新
+ * - 显示待办列表,点 ☐ 在桌面直接切换完成状态
+ * - 行数按小组件高度自适应(支持拖角调整大小)
+ * - App 内数据变更后由 Dart 通过 MethodChannel 触发 [updateAll] 刷新
+ * - 桌面勾选完成后通过进程内回调通知 App 刷新
+ *   (Android 14+ 会静默丢弃 receiver 上下文发出的自定义隐式广播,故不用广播)
  */
 class TodoWidgetProvider : AppWidgetProvider() {
-
-    companion object {
-        const val ACTION_TOGGLE = "com.example.todo_widget.ACTION_TOGGLE"
-        const val EXTRA_TASK_ID = "task_id"
-        const val ACTION_DATA_CHANGED = "com.example.todo_widget.TODO_DATA_CHANGED"
-        const val MAX_ROWS = 6
-    }
 
     override fun onUpdate(
         context: Context,
@@ -36,12 +32,21 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetIds.forEach { render(context, appWidgetManager, it) }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        // 调整大小时按新尺寸重新计算显示行数
+        render(context, appWidgetManager, appWidgetId)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_TOGGLE) {
             val taskId = intent.getLongExtra(EXTRA_TASK_ID, -1L)
-            if (taskId < 0) return
-            toggleTask(context, taskId)
+            if (taskId >= 0) toggleTask(context, taskId)
         }
     }
 
@@ -53,9 +58,8 @@ class TodoWidgetProvider : AppWidgetProvider() {
         } catch (_: Exception) {
             return
         }
-        // 同步两个方向:刷新自己,并通知 App 内存视图
         updateAll(context)
-        context.sendBroadcast(Intent(ACTION_DATA_CHANGED))
+        notifyDataChanged() // 通知打开中的 App 刷新
     }
 
     /** 渲染当前桌面上的全部小组件实例(App 内数据变更后由 MainActivity 调用)。 */
@@ -67,6 +71,16 @@ class TodoWidgetProvider : AppWidgetProvider() {
         ids.forEach { render(context, manager, it) }
     }
 
+    /** 按小组件当前高度计算可显示行数:标题约 48dp,每行约 34dp。 */
+    private fun maxRowsFor(context: Context, manager: AppWidgetManager, widgetId: Int): Int {
+        val density = context.resources.displayMetrics.density
+        val minHeightPx = manager.getAppWidgetOptions(widgetId)
+            .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, -1)
+        if (minHeightPx <= 0) return MAX_ROWS
+        val rows = ((minHeightPx / density - HEADER_DP) / ROW_DP).toInt()
+        return rows.coerceIn(1, MAX_ROWS)
+    }
+
     private fun render(context: Context, manager: AppWidgetManager, widgetId: Int) {
         // 数据库不存在(首次安装未打开过 App)时按空列表渲染,不崩溃
         val tasks = try {
@@ -74,7 +88,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         } catch (_: Exception) {
             emptyList()
         }
-        val shown = tasks.take(MAX_ROWS)
+        val shown = tasks.take(maxRowsFor(context, manager, widgetId))
         val remaining = tasks.size - shown.size
 
         val views = RemoteViews(context.packageName, R.layout.todo_widget)
@@ -135,8 +149,8 @@ class TodoWidgetProvider : AppWidgetProvider() {
         return try {
             val result = mutableListOf<Pair<Long, String>>()
             db.query(
-                "tasks", arrayOf("id", "title"), "isDone = 0", null, null, null,
-                "createdAt DESC, id DESC"
+                "tasks", arrayOf("id", "title"), "isDone = 0 AND isDeleted = 0",
+                null, null, null, "createdAt DESC, id DESC"
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     result += cursor.getLong(0) to cursor.getString(1)
@@ -145,6 +159,31 @@ class TodoWidgetProvider : AppWidgetProvider() {
             result
         } finally {
             db.close()
+        }
+    }
+
+    companion object {
+        const val ACTION_TOGGLE = "com.example.todo_widget.ACTION_TOGGLE"
+        const val EXTRA_TASK_ID = "task_id"
+        const val MAX_ROWS = 10
+
+        /** 标题(含内边距)与每行的大约高度,用于按小组件高度计算行数。 */
+        private const val HEADER_DP = 48f
+        private const val ROW_DP = 34f
+
+        /** 进程内数据变更监听:MainActivity 注册,桌面勾选后同步刷新 App。 */
+        private val dataChangedListeners = CopyOnWriteArrayList<() -> Unit>()
+
+        fun addDataChangedListener(listener: () -> Unit) {
+            dataChangedListeners += listener
+        }
+
+        fun removeDataChangedListener(listener: () -> Unit) {
+            dataChangedListeners -= listener
+        }
+
+        fun notifyDataChanged() {
+            dataChangedListeners.forEach { it() }
         }
     }
 }

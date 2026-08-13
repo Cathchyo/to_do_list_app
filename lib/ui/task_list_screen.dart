@@ -8,7 +8,7 @@ import '../data/task_repository.dart';
 import '../services/native_bridge.dart';
 import 'animated_task_list.dart';
 
-/// 主界面:待办页为主页,已完成页通过 Navigator 推入(系统返回键天然返回)。
+/// 主界面:待办页为主页,已完成页/删除页通过 Navigator 推入(系统返回键天然返回)。
 class TaskListScreen extends StatefulWidget {
   const TaskListScreen({super.key, required this.repository});
 
@@ -27,8 +27,7 @@ class _TaskListScreenState extends State<TaskListScreen>
   void initState() {
     super.initState();
     // 镜像原版 Room Flow:订阅即加载,之后每次变更重新广播
-    _subscription =
-        widget.repository.observeTasks().listen((tasks) {
+    _subscription = widget.repository.observeTasks().listen((tasks) {
       if (mounted) setState(() => _tasks = tasks);
     });
     WidgetsBinding.instance.addObserver(this);
@@ -53,12 +52,11 @@ class _TaskListScreenState extends State<TaskListScreen>
 
   @override
   Widget build(BuildContext context) {
-    final pending = _tasks.where((t) => !t.isDone).toList();
-    final completed = _tasks.where((t) => t.isDone).toList();
+    final repo = widget.repository;
     return _PendingScreen(
-      repository: widget.repository,
-      pending: pending,
-      completedCount: completed.length,
+      repository: repo,
+      pending: repo.pending(_tasks),
+      completedCount: repo.completed(_tasks).length,
     );
   }
 }
@@ -81,7 +79,6 @@ class _PendingScreen extends StatefulWidget {
 class _PendingScreenState extends State<_PendingScreen> {
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
-  final _deleteUndo = _DeleteUndoer();
   bool _scrollRequested = false;
   int? _lastAddedId;
 
@@ -89,12 +86,12 @@ class _PendingScreenState extends State<_PendingScreen> {
   void dispose() {
     _inputController.dispose();
     _scrollController.dispose();
-    _deleteUndo.dispose();
     super.dispose();
   }
 
   void _submit() {
-    final title = _inputController.text;
+    // 输入框支持换行显示,提交时去掉换行;空白忽略
+    final title = _inputController.text.replaceAll('\n', '');
     if (title.trim().isEmpty) return;
     // 不清除焦点:键盘保持打开,支持连续录入(镜像原版行为)
     widget.repository.addTask(title).then((id) {
@@ -125,11 +122,19 @@ class _PendingScreenState extends State<_PendingScreen> {
     }
   }
 
-  void _openCompleted() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) =>
-          _CompletedScreen(repository: widget.repository),
-    ));
+  /// 删除 = 软删除移入删除页;Snackbar 提供单次撤销。
+  void _moveToTrash(Task task) {
+    widget.repository.moveToTrash(task.id);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: const Text('已移到删除页'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () => widget.repository.restoreTask(task),
+        ),
+      ));
   }
 
   @override
@@ -151,30 +156,50 @@ class _PendingScreenState extends State<_PendingScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _inputController,
-                      decoration: const InputDecoration(
+                      minLines: 1,
+                      maxLines: null, // 超长自动换行显示
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.done,
+                      decoration: InputDecoration(
                         hintText: '添加待办…',
                         isDense: true,
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.send),
+                          tooltip: '添加',
+                          onPressed: _submit,
+                        ),
                       ),
-                      textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _submit(),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.add),
-                    tooltip: '添加',
-                    onPressed: _submit,
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: '删除页',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            _TrashScreen(repository: widget.repository),
+                      ),
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.check_circle),
                     tooltip: widget.completedCount > 0
                         ? '已完成（${widget.completedCount}）'
                         : '已完成',
-                    onPressed: _openCompleted,
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _CompletedScreen(
+                          repository: widget.repository,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -192,9 +217,9 @@ class _PendingScreenState extends State<_PendingScreen> {
                       scrollController: _scrollController,
                       itemBuilder: (context, task) => _TaskRow(
                         task: task,
-                        onToggle: () => widget.repository.toggleDone(task.id),
-                        onDelete: () =>
-                            _deleteUndo.delete(context, task, widget.repository),
+                        onToggle: () =>
+                            widget.repository.toggleDone(task.id),
+                        onDelete: () => _moveToTrash(task),
                       ),
                     ),
             ),
@@ -217,22 +242,34 @@ class _CompletedScreen extends StatefulWidget {
 class _CompletedScreenState extends State<_CompletedScreen> {
   StreamSubscription<List<Task>>? _subscription;
   List<Task> _completed = const [];
-  final _deleteUndo = _DeleteUndoer();
 
   @override
   void initState() {
     super.initState();
     _subscription = widget.repository.observeTasks().listen((tasks) {
       if (!mounted) return;
-      setState(() => _completed = tasks.where((t) => t.isDone).toList());
+      setState(() => _completed = widget.repository.completed(tasks));
     });
   }
 
   @override
   void dispose() {
     _subscription?.cancel();
-    _deleteUndo.dispose();
     super.dispose();
+  }
+
+  void _moveToTrash(Task task) {
+    widget.repository.moveToTrash(task.id);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: const Text('已移到删除页'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () => widget.repository.restoreTask(task),
+        ),
+      ));
   }
 
   @override
@@ -269,14 +306,174 @@ class _CompletedScreenState extends State<_CompletedScreen> {
                       itemBuilder: (context, task) => _TaskRow(
                         task: task,
                         onToggle: () => widget.repository.toggleDone(task.id),
-                        onDelete: () => _deleteUndo
-                            .delete(context, task, widget.repository),
+                        onDelete: () => _moveToTrash(task),
                       ),
                     ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 删除页(软删除的回收站):可恢复、单条永久删除、全部清空。
+class _TrashScreen extends StatefulWidget {
+  const _TrashScreen({required this.repository});
+
+  final TaskRepository repository;
+
+  @override
+  State<_TrashScreen> createState() => _TrashScreenState();
+}
+
+class _TrashScreenState extends State<_TrashScreen> {
+  StreamSubscription<List<Task>>? _subscription;
+  List<Task> _trashed = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.repository.observeTasks().listen((tasks) {
+      if (!mounted) return;
+      setState(() => _trashed = widget.repository.trashed(tasks));
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  Future<bool> _confirm(String title, String message) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
+  Future<void> _clearAll() async {
+    if (await _confirm('全部清空?', '将永久删除删除页中的所有待办,无法恢复。')) {
+      await widget.repository.clearTrash();
+    }
+  }
+
+  Future<void> _deleteForever(Task task) async {
+    if (await _confirm('永久删除?', '「${task.title}」将被永久删除,无法恢复。')) {
+      await widget.repository.deletePermanently(task.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  tooltip: '返回',
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                Text(
+                  _trashed.isEmpty ? '删除页' : '删除页 · ${_trashed.length}',
+                  style: theme.textTheme.headlineSmall,
+                ),
+                const Spacer(),
+                if (_trashed.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: TextButton.icon(
+                      onPressed: _clearAll,
+                      icon: const Icon(Icons.delete_sweep),
+                      label: const Text('全部清空'),
+                    ),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: _trashed.isEmpty
+                  ? const Center(
+                      child: Text(
+                        '暂无删除的待办',
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    )
+                  : AnimatedTaskList(
+                      tasks: _trashed,
+                      itemBuilder: (context, task) => _TrashRow(
+                        task: task,
+                        onRestore: () => widget.repository.restoreTask(task),
+                        onDeleteForever: () => _deleteForever(task),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TrashRow extends StatelessWidget {
+  const _TrashRow({
+    required this.task,
+    required this.onRestore,
+    required this.onDeleteForever,
+  });
+
+  final Task task;
+  final VoidCallback onRestore;
+  final VoidCallback onDeleteForever;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            child: Text(
+              task.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.restore),
+          tooltip: '恢复',
+          onPressed: onRestore,
+        ),
+        IconButton(
+          icon: const Icon(Icons.delete_forever),
+          tooltip: '永久删除',
+          onPressed: onDeleteForever,
+        ),
+      ],
     );
   }
 }
@@ -330,9 +527,8 @@ class _TaskRowState extends State<_TaskRow> {
                 maxLines: _expanded ? null : 1,
                 overflow: _expanded ? null : TextOverflow.ellipsis,
                 style: theme.textTheme.bodyLarge?.copyWith(
-                  decoration: task.isDone
-                      ? TextDecoration.lineThrough
-                      : null,
+                  decoration:
+                      task.isDone ? TextDecoration.lineThrough : null,
                   color: task.isDone
                       ? theme.colorScheme.onSurfaceVariant
                       : theme.colorScheme.onSurface,
@@ -349,39 +545,4 @@ class _TaskRowState extends State<_TaskRow> {
       ],
     );
   }
-}
-
-/// 批处理撤销删除(镜像原版 rememberBatchDeleter):
-/// 连续删除会合并进同一个「已删除 N 项」提示,撤销时一次性按反序全部恢复。
-class _DeleteUndoer {
-  final List<Task> _pendingDeleted = [];
-  Timer? _clearTimer;
-
-  void delete(BuildContext context, Task task, TaskRepository repository) {
-    repository.deleteTask(task.id);
-    _pendingDeleted.add(task);
-    _clearTimer?.cancel();
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(_pendingDeleted.length == 1
-            ? '已删除'
-            : '已删除 ${_pendingDeleted.length} 项'),
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(
-          label: '撤销',
-          onPressed: () {
-            _clearTimer?.cancel();
-            for (final t in _pendingDeleted.reversed) {
-              repository.restore(t);
-            }
-            _pendingDeleted.clear();
-          },
-        ),
-      ));
-    // 提示消失后清空累积;期间再次删除会重新计时并合并计数
-    _clearTimer = Timer(const Duration(seconds: 5), _pendingDeleted.clear);
-  }
-
-  void dispose() => _clearTimer?.cancel();
 }
