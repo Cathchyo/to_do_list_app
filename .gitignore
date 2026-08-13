@@ -47,3 +47,7 @@ app.*.map.json
 # 构建产物
 /build_output/
 *.log
+
+# Docker 构建预下载的 SDK 大文件(勿入库)
+docker/ndk.zip
+docker/cmake.zip

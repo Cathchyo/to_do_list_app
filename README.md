@@ -20,12 +20,14 @@ lib/
 ├── data/
 │   ├── task.dart                 Task 模型(与 SQLite tasks 表同构)
 │   └── task_repository.dart      Repository:增删改查 + 排序流(未完成在前、新的在前)
+├── services/
+│   └── native_bridge.dart        Dart ↔ 原生小组件 MethodChannel 桥接(替代 home_widget 插件)
 └── ui/
     ├── theme.dart                Material 3 主题(明暗跟随系统)
     ├── task_list_screen.dart     待办/已完成两页、任务行、批处理撤销删除
     └── animated_task_list.dart   删除淡出 + 补位动画的差分列表
 android/app/src/main/kotlin/com/example/todowidget/
-├── MainActivity.kt               Flutter 入口 + 小组件数据变更广播 → 刷新
+├── MainActivity.kt               Flutter 入口 + 小组件双向通道(updateWidget / onDataChanged)
 └── widget/TodoWidgetProvider.kt  桌面小组件:渲染 RemoteViews、桌面勾选切换
 docker/
 ├── Dockerfile                    一键构建 APK 的容器镜像(Flutter + JDK17 + Android SDK)
@@ -37,15 +39,21 @@ docker/
 宿主机无需安装 Flutter/Android 工具链,用 Docker:
 
 ```bash
+# 首次:下载 NDK/CMake 大文件(可断点续传,仅需一次)
+curl -fSL -C - -o docker/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+curl -fSL -C - -o docker/cmake.zip https://dl.google.com/android/repository/cmake-3.22.1-linux.zip
+
 docker build -t todo-flutter -f docker/Dockerfile docker/
 docker volume create todo-pub-cache
 docker volume create todo-gradle-cache
+docker volume create todo-android-home
 docker run --rm \
   -v todo-pub-cache:/root/.pub-cache \
   -v todo-gradle-cache:/root/.gradle \
+  -v todo-android-home:/root/.android \
   -v %cd%:/app todo-flutter bash /app/docker/build.sh
 # APK 输出: build_output/todo-widget-release.apk
-# (pub/gradle 用命名卷持久化缓存,二次构建秒级完成)
+# (缓存与签名密钥用命名卷持久化:二次构建秒级完成,且手机可覆盖安装)
 ```
 
 手动构建(装了 Flutter 的环境):

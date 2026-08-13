@@ -5,11 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../data/task.dart';
 import '../data/task_repository.dart';
+import '../services/native_bridge.dart';
 import 'animated_task_list.dart';
-
-/// 桌面小组件(原生)改动数据后通过该 channel 通知本页刷新。
-const _widgetChannel = MethodChannel('com.example.todo_widget/data_changed');
-const _widgetChangedAction = 'onDataChanged';
 
 /// 主界面:待办页为主页,已完成页通过 Navigator 推入(系统返回键天然返回)。
 class TaskListScreen extends StatefulWidget {
@@ -35,18 +32,14 @@ class _TaskListScreenState extends State<TaskListScreen>
       if (mounted) setState(() => _tasks = tasks);
     });
     WidgetsBinding.instance.addObserver(this);
-    _widgetChannel.setMethodCallHandler((call) async {
-      if (call.method == _widgetChangedAction) {
-        await widget.repository.reload();
-      }
-    });
+    // 桌面小组件(原生)改动数据后,刷新本页列表
+    NativeBridge.listenOnDataChanged(widget.repository.reload);
   }
 
   @override
   void dispose() {
     _subscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    _widgetChannel.setMethodCallHandler(null);
     super.dispose();
   }
 

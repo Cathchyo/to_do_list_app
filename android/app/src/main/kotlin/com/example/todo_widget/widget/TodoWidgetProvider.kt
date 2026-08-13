@@ -58,7 +58,8 @@ class TodoWidgetProvider : AppWidgetProvider() {
         context.sendBroadcast(Intent(ACTION_DATA_CHANGED))
     }
 
-    private fun updateAll(context: Context) {
+    /** 渲染当前桌面上的全部小组件实例(App 内数据变更后由 MainActivity 调用)。 */
+    fun updateAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(
             ComponentName(context, TodoWidgetProvider::class.java)

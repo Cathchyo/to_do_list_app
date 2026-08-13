@@ -14,8 +14,6 @@ dependencies:
   # SQLite 持久化(与桌面小组件共享同一个 todo.db)
   sqflite: ^2.4.1
   path: ^1.9.0
-  # 桌面小组件:从 Dart 侧触发原生 provider 刷新
-  home_widget: ^0.7.0
 
 dev_dependencies:
   flutter_test:
